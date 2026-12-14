@@ -145,7 +145,7 @@ function frame(now: number) {
   }
   frames++;
   if (now - fpsT > 5000) {
-    if (TAURI && INIT.test) invoke('snow_log', { line: JSON.stringify({ fps: Math.round((frames * 1000) / (now - fpsT)), hosts: hosts.length, ...field.stats() }) }).catch(() => {});
+    if (TAURI && INIT.test) invoke('snow_log', { line: JSON.stringify({ fps: Math.round((frames * 1000) / (now - fpsT)), hosts: hosts.length, ...field.stats(), ledges: field.ledgeStats() }) }).catch(() => {});
     frames = 0; fpsT = now;
   }
   requestAnimationFrame(frame);

@@ -491,7 +491,10 @@ mod platform {
         }
         let covers = r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom;
         let zoomed = unsafe { IsZoomed(fg) } != 0;
-        (covers && !zoomed) || (covers && shell_busy) || st == QUNS_RUNNING_D3D_FULL_SCREEN
+        // развёрнутое обычное окно (с заголовком) — не полный экран; без заголовка на весь монитор — полный
+        let style = unsafe { GetWindowLongPtrW(fg, GWL_STYLE) } as u32;
+        let captioned = style & WS_CAPTION == WS_CAPTION;
+        (covers && (!zoomed || !captioned)) || (covers && shell_busy) || st == QUNS_RUNNING_D3D_FULL_SCREEN
     }
 
     /// Стили оверлея: не в Alt+Tab, не берёт фокус; NonRudeHWND — чтобы Explorer не считал его

@@ -640,4 +640,12 @@ export class SnowField {
     for (const L of this.ledges.values()) for (let i = 0; i < L.n; i++) m += L.h[i] * CW;
     return { parts: this.parts.length, mass: Math.round(m) };
   }
+  /** для автотеста: окна и высота снега на каждом */
+  ledgeStats() {
+    return [...this.ledges.values()].map((L) => {
+      let mx = 0; for (let i = 0; i < L.n; i++) mx = Math.max(mx, L.h[i]);
+      const r = L.host.rect;
+      return [L.host.id, Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h), L.host.z, Math.round(mx * 10) / 10];
+    });
+  }
 }

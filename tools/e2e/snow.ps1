@@ -53,7 +53,11 @@ function Clicks { $f = Join-Path $Out 'clicks.txt'; if (Test-Path $f) { [int](Ge
 function SnowWin { [U]::FindWindowW([NullString]::Value, 'Snow') }
 function SnowVisible { $h = SnowWin; ($h -ne [IntPtr]::Zero) -and [U]::IsWindowVisible($h) }
 $PName = [IO.Path]::GetFileNameWithoutExtension($Exe)
-$procs = { @(Get-Process -Name $PName, msedgewebview2 -ErrorAction SilentlyContinue) }
+# только наши процессы: сама программа + её WebView2 (у них в командной строке папка данных com.swwezo.snow)
+$procs = {
+  $ids = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*com.swwezo.snow*' } | ForEach-Object { $_.ProcessId })
+  @(Get-Process -Name $PName -ErrorAction SilentlyContinue) + @($ids | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+}
 $cores = [Environment]::ProcessorCount
 function CpuWindow($sec) {
   $ps = & $procs; $a = (($ps | ForEach-Object { $_.TotalProcessorTime.TotalSeconds }) | Measure-Object -Sum).Sum
