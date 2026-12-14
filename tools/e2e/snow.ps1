@@ -1,0 +1,154 @@
+﻿# Автотест «Snow for Windows» на настоящей Windows (GitHub Actions, windows-latest, без видеокарты):
+#  1) поверх обычного окна запускается снег (SNOW_TEST=1 — сугробы сразу и быстрое накопление);
+#  2) клик в кнопку под снегом должен пройти насквозь;
+#  3) окно трясём и бросаем — снег должен слететь (скриншоты до/после), курсор смахивает;
+#  4) полноэкранное окно — снег прячется, закрыли — снова виден;
+#  5) скриншоты, видео экрана, CPU/память, кадры/с из самой страницы (snow_log.txt).
+param([string]$Exe, [string]$Out = 'e2e-snow')
+$ErrorActionPreference = 'Stop'
+(Get-Process -Id $PID).PriorityClass = 'High'
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class U {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+}
+"@
+[U]::SetProcessDPIAware() | Out-Null
+$scr = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$log = New-Object System.Collections.Generic.List[string]
+function Say($m) { $log.Add($m); Write-Host $m }
+function Shot($name) {
+  try {
+    $bmp = New-Object Drawing.Bitmap $scr.Width, $scr.Height
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($scr.Location, [Drawing.Point]::Empty, $scr.Size)
+    $bmp.Save((Join-Path $Out "$name.png"), [Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $bmp.Dispose()
+  } catch { Write-Host "скриншот $name не снят: $_" }
+}
+function Clicks { $f = Join-Path $Out 'clicks.txt'; if (Test-Path $f) { [int](Get-Content $f) } else { 0 } }
+function SnowWin { [U]::FindWindowW($null, 'Snow') }
+function SnowVisible { $h = SnowWin; ($h -ne [IntPtr]::Zero) -and [U]::IsWindowVisible($h) }
+$PName = [IO.Path]::GetFileNameWithoutExtension($Exe)
+$procs = { @(Get-Process -Name $PName, msedgewebview2 -ErrorAction SilentlyContinue) }
+$cores = [Environment]::ProcessorCount
+function CpuWindow($sec) {
+  $ps = & $procs; $a = (($ps | ForEach-Object { $_.TotalProcessorTime.TotalSeconds }) | Measure-Object -Sum).Sum
+  $t = Get-Date; Start-Sleep -Seconds $sec
+  $ps = & $procs; $b = (($ps | ForEach-Object { $_.TotalProcessorTime.TotalSeconds }) | Measure-Object -Sum).Sum
+  $mem = (($ps | Measure-Object -Property WorkingSet64 -Sum).Sum) / 1MB
+  $dt = ((Get-Date) - $t).TotalSeconds
+  [pscustomobject]@{ cpu_pct_all_cores = [math]::Round(100 * ($b - $a) / $dt / $cores, 1); cpu_pct_one_core = [math]::Round(100 * ($b - $a) / $dt, 1); mem_mb = [math]::Round($mem, 1) }
+}
+
+Say "Экран: $($scr.Width)x$($scr.Height), ядер: $cores, видеокарты нет (программная отрисовка)"
+
+# окно-мишень (кнопка-счётчик кликов)
+Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\target.ps1", '-Out', $Out
+for ($i = 0; $i -lt 60 -and -not (Test-Path (Join-Path $Out 'target.txt')); $i++) { Start-Sleep -Milliseconds 250 }
+$tp = (Get-Content (Join-Path $Out 'target.txt')).Split(','); $script:tx = [int]$tp[0]; $script:ty = [int]$tp[1]
+$target = [U]::FindWindowW($null, 'Проверка кликов')
+# мишень пониже, чтобы над ней было место для сугроба
+[U]::SetWindowPos($target, [IntPtr]::Zero, 300, 260, 0, 0, 0x0001 -bor 0x0004) | Out-Null
+Start-Sleep -Milliseconds 400
+$p = (Get-Content (Join-Path $Out 'target.txt')).Split(',')
+$r = New-Object U+RECT; [U]::GetWindowRect($target, [ref]$r) | Out-Null
+$script:tx = $r.L + 280; $script:ty = $r.T + 160
+Say "мишень: $($r.L),$($r.T) — $($r.R),$($r.B)"
+
+# снег
+$env:SNOW_TEST = '1'
+$env:SNOW_LOG = Join-Path $Out 'snow_log.txt'
+$t0 = Get-Date
+Start-Process $Exe
+$ok = $false
+for ($i = 0; $i -lt 120; $i++) { if (SnowVisible) { $ok = $true; break }; Start-Sleep -Milliseconds 250 }
+Say ("окно снега появилось: {0} за {1:n1} с" -f $ok, ((Get-Date) - $t0).TotalSeconds)
+Start-Sleep -Seconds 10
+Shot '1_snow_on_window'
+
+# клик насквозь
+$before = Clicks
+[U]::Click($script:tx, $script:ty); Start-Sleep -Milliseconds 700
+$clickOk = (Clicks) -gt $before
+Say ("клик сквозь снег: {0}" -f $(if ($clickOk) { 'прошёл' } else { 'НЕ прошёл' }))
+Start-Sleep -Seconds 4
+Shot '2_before_shake'
+
+# видео экрана на всё время тряски/броска/курсора
+$ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
+$rec = $null
+if ($ff) {
+  $rec = Start-Process ffmpeg -ArgumentList '-y', '-loglevel', 'error', '-f', 'gdigrab', '-framerate', '20', '-t', '16', '-i', 'desktop', '-vf', 'scale=960:-2', '-pix_fmt', 'yuv420p', (Join-Path $Out 'screen.mp4') -PassThru -WindowStyle Hidden
+  Start-Sleep -Seconds 1
+}
+
+# тряска: окно резко влево-вправо
+$x0 = $r.L; $y0 = $r.T
+for ($k = 0; $k -lt 10; $k++) {
+  $dx = if ($k % 2 -eq 0) { 90 } else { -90 }
+  [U]::SetWindowPos($target, [IntPtr]::Zero, $x0 + $dx, $y0, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010) | Out-Null
+  Start-Sleep -Milliseconds 35
+}
+[U]::SetWindowPos($target, [IntPtr]::Zero, $x0, $y0, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010) | Out-Null
+Start-Sleep -Milliseconds 300
+Shot '3_shake_flying'
+Start-Sleep -Seconds 2
+Shot '4_after_shake'
+
+# снова насыпаться, потом курсор по кромке окна
+Start-Sleep -Seconds 4
+for ($i = 0; $i -le 40; $i++) { [U]::SetCursorPos($r.L + 20 + $i * 12, $r.T - 6) | Out-Null; Start-Sleep -Milliseconds 16 }
+Start-Sleep -Milliseconds 400
+Shot '5_cursor_brush'
+
+# бросок окна вверх-влево
+for ($k = 1; $k -le 8; $k++) {
+  [U]::SetWindowPos($target, [IntPtr]::Zero, $x0 - $k * 30, $y0 - $k * 12, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010) | Out-Null
+  Start-Sleep -Milliseconds 16
+}
+Start-Sleep -Milliseconds 250
+Shot '6_fling'
+if ($rec) { $rec.WaitForExit(20000) | Out-Null }
+
+# нагрузка в покое (снег идёт, окна стоят)
+$cpu = CpuWindow 15
+Say ("нагрузка 15 с: {0}% всех ядер ({1}% одного ядра), память {2} МБ" -f $cpu.cpu_pct_all_cores, $cpu.cpu_pct_one_core, $cpu.mem_mb)
+
+# полный экран — снег прячется
+$fs = Start-Process powershell -ArgumentList '-NoProfile', '-Command', @'
+Add-Type -AssemblyName System.Windows.Forms
+$f = New-Object Windows.Forms.Form
+$f.Text = 'Fullscreen test'; $f.FormBorderStyle = 'None'; $f.WindowState = 'Maximized'; $f.BackColor = 'Black'; $f.TopMost = $true
+$f.Add_Shown({ $f.Activate() })
+[Windows.Forms.Application]::Run($f)
+'@ -PassThru
+Start-Sleep -Seconds 3
+$fsWin = [U]::FindWindowW($null, 'Fullscreen test'); if ($fsWin -ne [IntPtr]::Zero) { [U]::SetForegroundWindow($fsWin) | Out-Null }
+Start-Sleep -Seconds 2
+$hidden = -not (SnowVisible)
+Shot '7_fullscreen'
+Say ("полный экран — снег спрятан: {0}" -f $hidden)
+Stop-Process -Id $fs.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 2
+$back = SnowVisible
+Say ("после полного экрана снег вернулся: {0}" -f $back)
+Shot '8_back'
+
+$alive = @(Get-Process -Name $PName -ErrorAction SilentlyContinue).Count -gt 0
+Say "процесс жив: $alive"
+Get-Process -Name $PName -ErrorAction SilentlyContinue | Stop-Process -Force
+$log | Set-Content (Join-Path $Out 'report.txt') -Encoding utf8
+if (-not $ok -or -not $clickOk -or -not $alive) { Write-Host 'ПРОВАЛ'; exit 1 }

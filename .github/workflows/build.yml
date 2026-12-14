@@ -1,0 +1,120 @@
+name: build
+
+# Каждый пуш: сборка установщика + автотест на настоящей Windows (скриншоты, видео, нагрузка).
+# Итоги (лог сборки, отчёт, скриншоты) кладутся в ветку `ci-results` — их можно читать без входа.
+# Тег v* — публичный релиз с установщиком (ссылка .../releases/latest/download/SnowForWindows-Setup.exe).
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Build
+        shell: bash
+        run: |
+          mkdir -p ci
+          set -o pipefail
+          node_modules/.bin/tauri build 2>&1 | tee ci/build.log
+      - name: Collect
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p out
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe out/SnowForWindows-Setup.exe 2>/dev/null || true
+          cp src-tauri/target/release/SnowForWindows.exe out/ 2>/dev/null || true
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: snow-windows
+          path: out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: ci
+
+  e2e:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: snow-windows
+          path: bin
+      - name: ffmpeg
+        shell: powershell
+        continue-on-error: true
+        run: |
+          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ff.zip
+          Expand-Archive ff.zip -DestinationPath ff
+          $bin = (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
+          Add-Content $env:GITHUB_PATH $bin
+      - name: Test
+        shell: powershell
+        run: |
+          & tools/e2e/snow.ps1 -Exe (Resolve-Path bin/SnowForWindows.exe).Path -Out e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e
+          path: e2e
+
+  # итоги — в ветку ci-results (лог сборки + автотест), читаются без входа
+  results:
+    needs: [build, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+        continue-on-error: true
+      - name: Push to ci-results
+        shell: bash
+        run: |
+          mkdir -p r && cd r
+          git init -q -b ci-results
+          mkdir -p latest
+          cp -r ../art/build-log/* latest/ 2>/dev/null || true
+          cp -r ../art/e2e/* latest/ 2>/dev/null || true
+          printf 'commit: %s\nbuild: %s\ne2e: %s\nrun: %s/%s/actions/runs/%s\n' "$GITHUB_SHA" "${{ needs.build.result }}" "${{ needs.e2e.result }}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > latest/STATUS.txt
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "CI $GITHUB_SHA"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/$GITHUB_REPOSITORY.git" ci-results
+
+  release:
+    needs: [build, e2e]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: snow-windows
+          path: out
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/SnowForWindows-Setup.exe out/SnowForWindows.exe \
+            --repo "$GITHUB_REPOSITORY" --title "Snow for Windows $GITHUB_REF_NAME" \
+            --notes "Download **SnowForWindows-Setup.exe** and run it. Windows may say \"Windows protected your PC\" — click **More info → Run anyway** (the app isn't code-signed yet). \`SnowForWindows.exe\` is the portable version (no install)."
