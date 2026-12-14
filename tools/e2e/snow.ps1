@@ -38,8 +38,19 @@ function Shot($name) {
     $g.Dispose(); $bmp.Dispose()
   } catch { Write-Host "скриншот $name не снят: $_" }
 }
+# сколько «снежных» (почти белых) пикселей в полосе над верхней кромкой окна-мишени
+function SnowPx {
+  $x = $r.L + 10; $y = $r.T - 34; $w = $r.R - $r.L - 20; $h = 40
+  if ($w -le 0 -or $y -lt 0) { return -1 }
+  $bmp = New-Object Drawing.Bitmap $w, $h
+  $g = [Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($x, $y, 0, 0, (New-Object Drawing.Size($w, $h)))
+  $n = 0
+  for ($i = 0; $i -lt $w; $i += 2) { for ($j = 0; $j -lt $h; $j += 2) { $c = $bmp.GetPixel($i, $j); if ($c.R -gt 215 -and $c.G -gt 220 -and $c.B -gt 228) { $n++ } } }
+  $g.Dispose(); $bmp.Dispose(); $n
+}
 function Clicks { $f = Join-Path $Out 'clicks.txt'; if (Test-Path $f) { [int](Get-Content $f) } else { 0 } }
-function SnowWin { [U]::FindWindowW($null, 'Snow') }
+function SnowWin { [U]::FindWindowW([NullString]::Value, 'Snow') }
 function SnowVisible { $h = SnowWin; ($h -ne [IntPtr]::Zero) -and [U]::IsWindowVisible($h) }
 $PName = [IO.Path]::GetFileNameWithoutExtension($Exe)
 $procs = { @(Get-Process -Name $PName, msedgewebview2 -ErrorAction SilentlyContinue) }
@@ -59,7 +70,7 @@ Say "Экран: $($scr.Width)x$($scr.Height), ядер: $cores, видеока�
 Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\target.ps1", '-Out', $Out
 for ($i = 0; $i -lt 60 -and -not (Test-Path (Join-Path $Out 'target.txt')); $i++) { Start-Sleep -Milliseconds 250 }
 $tp = (Get-Content (Join-Path $Out 'target.txt')).Split(','); $script:tx = [int]$tp[0]; $script:ty = [int]$tp[1]
-$target = [U]::FindWindowW($null, 'Проверка кликов')
+$target = [U]::FindWindowW([NullString]::Value, 'Проверка кликов')
 # мишень пониже, чтобы над ней было место для сугроба
 [U]::SetWindowPos($target, [IntPtr]::Zero, 300, 260, 0, 0, 0x0001 -bor 0x0004) | Out-Null
 Start-Sleep -Milliseconds 400
@@ -86,6 +97,7 @@ $clickOk = (Clicks) -gt $before
 Say ("клик сквозь снег: {0}" -f $(if ($clickOk) { 'прошёл' } else { 'НЕ прошёл' }))
 Start-Sleep -Seconds 4
 Shot '2_before_shake'
+$snowBefore = SnowPx
 
 # видео экрана на всё время тряски/броска/курсора
 $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
@@ -107,6 +119,9 @@ Start-Sleep -Milliseconds 300
 Shot '3_shake_flying'
 Start-Sleep -Seconds 2
 Shot '4_after_shake'
+$snowAfter = SnowPx
+$shakeOk = $snowBefore -gt 50 -and $snowAfter -lt $snowBefore * 0.5
+Say ("тряска: снега над окном было {0}, стало {1} — {2}" -f $snowBefore, $snowAfter, $(if ($shakeOk) { 'слетел' } else { 'НЕ слетел' }))
 
 # снова насыпаться, потом курсор по кромке окна
 Start-Sleep -Seconds 4
@@ -136,7 +151,7 @@ $f.Add_Shown({ $f.Activate() })
 [Windows.Forms.Application]::Run($f)
 '@ -PassThru
 Start-Sleep -Seconds 3
-$fsWin = [U]::FindWindowW($null, 'Fullscreen test'); if ($fsWin -ne [IntPtr]::Zero) { [U]::SetForegroundWindow($fsWin) | Out-Null }
+$fsWin = [U]::FindWindowW([NullString]::Value, 'Fullscreen test'); if ($fsWin -ne [IntPtr]::Zero) { [U]::SetForegroundWindow($fsWin) | Out-Null }
 Start-Sleep -Seconds 2
 $hidden = -not (SnowVisible)
 Shot '7_fullscreen'
@@ -151,4 +166,4 @@ $alive = @(Get-Process -Name $PName -ErrorAction SilentlyContinue).Count -gt 0
 Say "процесс жив: $alive"
 Get-Process -Name $PName -ErrorAction SilentlyContinue | Stop-Process -Force
 $log | Set-Content (Join-Path $Out 'report.txt') -Encoding utf8
-if (-not $ok -or -not $clickOk -or -not $alive) { Write-Host 'ПРОВАЛ'; exit 1 }
+if (-not $ok -or -not $clickOk -or -not $alive -or -not $shakeOk -or -not $hidden -or -not $back) { Write-Host 'ПРОВАЛ'; exit 1 }
