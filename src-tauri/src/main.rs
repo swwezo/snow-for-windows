@@ -83,7 +83,8 @@ fn send(app: &AppHandle, clear: bool, toast: bool) {
 fn sync_menu(app: &AppHandle) {
     let st = app.state::<State>();
     let p = *st.prefs.lock().unwrap();
-    if let Some(m) = st.menu.lock().unwrap().as_ref() {
+    let guard = st.menu.lock().unwrap();
+    if let Some(m) = guard.as_ref() {
         let _ = m.pause.set_checked(p.paused);
         for (i, it) in m.levels.iter().enumerate() {
             let _ = it.set_checked(i as u8 == p.level);
