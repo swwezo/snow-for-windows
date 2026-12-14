@@ -5,7 +5,14 @@ Snow falls on your desktop and piles up on your open windows and the taskbar.
 - **Fling or shake a window** — the snow flies off.
 - **Brush it away** with your cursor.
 - **Click-through** — it never gets in your way. Hides itself in fullscreen games and videos.
-- Tray menu: Light / Normal / Blizzard, pause, clear all snow, start with Windows.
+- Works on **every monitor**, each with its own taskbar.
+- Tray menu: Light / Normal / Blizzard, pause, clear all snow (a gust of wind), hide from screenshots & streams, start with Windows.
+
+## Will it slow down my PC?
+
+No. Measured by the automatic test on every build (a GitHub test machine with **no graphics card**, the worst case):
+**~2% of one CPU core** while snowing, **~155 MB** of memory as Task Manager shows it.
+It caps itself at 60 fps (30 on battery), and it **stops completely** in fullscreen games and videos, on the lock screen and when paused.
 
 ## Download
 

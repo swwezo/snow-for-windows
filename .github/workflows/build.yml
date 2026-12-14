@@ -73,12 +73,6 @@ jobs:
         shell: powershell
         run: |
           & tools/e2e/snow.ps1 -Exe (Resolve-Path bin/SnowForWindows.exe).Path -Out e2e
-      - name: Demo (README GIF)
-        if: always()
-        continue-on-error: true
-        shell: powershell
-        run: |
-          & tools/e2e/demo.ps1 -Exe (Resolve-Path bin/SnowForWindows.exe).Path -Out e2e/demo
       - uses: actions/upload-artifact@v4
         if: always()
         with:
