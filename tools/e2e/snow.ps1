@@ -2,8 +2,10 @@
 #  1) поверх обычного окна запускается снег (SNOW_TEST=1 — сугробы сразу и быстрое накопление);
 #  2) клик в кнопку под снегом должен пройти насквозь;
 #  3) окно трясём и бросаем — снег должен слететь (скриншоты до/после), курсор смахивает;
-#  4) полноэкранное окно — снег прячется, закрыли — снова виден;
-#  5) скриншоты, видео экрана, CPU/память, кадры/с из самой страницы (snow_log.txt).
+#  4) развёрнутое окно не ловит весь снег у верха экрана — снежинки долетают вниз, до панели задач;
+#  5) полноэкранное окно — снег прячется (и почти не ест процессор), закрыли — снова виден;
+#  6) повторный запуск exe не плодит второй снег; настройки сохраняются;
+#  7) скриншоты, видео экрана, CPU/память (как в диспетчере задач), кадры/с из самой страницы (snow_log.txt).
 param([string]$Exe, [string]$Out = 'e2e-snow')
 $ErrorActionPreference = 'Stop'
 (Get-Process -Id $PID).PriorityClass = 'High'
@@ -20,6 +22,7 @@ public static class U {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
@@ -66,7 +69,18 @@ function CpuWindow($sec) {
   $mem = (($ps | Measure-Object -Property WorkingSet64 -Sum).Sum) / 1MB
   $priv = (($ps | Measure-Object -Property PrivateMemorySize64 -Sum).Sum) / 1MB
   $dt = ((Get-Date) - $t).TotalSeconds
-  [pscustomobject]@{ cpu_pct_all_cores = [math]::Round(100 * ($b - $a) / $dt / $cores, 1); cpu_pct_one_core = [math]::Round(100 * ($b - $a) / $dt, 1); mem_mb = [math]::Round($mem, 1); priv_mb = [math]::Round($priv, 1); n = $ps.Count }
+  # «Память» в диспетчере задач = частный рабочий набор (Working Set - Private)
+  $ids = @($ps | ForEach-Object { $_.Id })
+  $tm = ((Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Where-Object { $ids -contains [int]$_.IDProcess } | Measure-Object -Property WorkingSetPrivate -Sum).Sum) / 1MB
+  [pscustomobject]@{ cpu_pct_all_cores = [math]::Round(100 * ($b - $a) / $dt / $cores, 1); cpu_pct_one_core = [math]::Round(100 * ($b - $a) / $dt, 1); mem_mb = [math]::Round($mem, 1); priv_mb = [math]::Round($priv, 1); tm_mb = [math]::Round($tm, 1); n = $ps.Count }
+}
+# последняя строка замеров страницы (snow_log.txt: «метка-окна {json}»)
+function LastLog {
+  $f = Join-Path $Out 'snow_log.txt'
+  if (-not (Test-Path $f)) { return $null }
+  $line = Get-Content $f | Where-Object { $_ -match '"fps"' } | Select-Object -Last 1
+  if (-not $line) { return $null }
+  ($line.Substring($line.IndexOf('{'))) | ConvertFrom-Json
 }
 
 Say "Экран: $($scr.Width)x$($scr.Height), ядер: $cores, видеокарты нет (программная отрисовка)"
@@ -150,7 +164,25 @@ $cpu = CpuWindow 15
 $snowRegrow = SnowPx
 $regrowOk = $snowRegrow -gt 50
 Say ("после броска снег на мишени снова копится: {0} ({1})" -f $regrowOk, $snowRegrow)
-Say ("нагрузка 15 с: {0}% всех ядер ({1}% одного ядра), память {2} МБ (своей {3} МБ, процессов {4})" -f $cpu.cpu_pct_all_cores, $cpu.cpu_pct_one_core, $cpu.mem_mb, $cpu.priv_mb, $cpu.n)
+Say ("нагрузка 15 с: {0}% всех ядер ({1}% одного ядра), память как в диспетчере задач {2} МБ (рабочий набор {3} МБ, частная {4} МБ, процессов {5})" -f $cpu.cpu_pct_all_cores, $cpu.cpu_pct_one_core, $cpu.tm_mb, $cpu.mem_mb, $cpu.priv_mb, $cpu.n)
+# бюджет: даже без видеокарты снег не должен есть больше 15 % одного ядра
+$cpuOk = $cpu.cpu_pct_one_core -lt 15
+if (-not $cpuOk) { Say 'НАГРУЗКА ВЫШЕ БЮДЖЕТА (15 % одного ядра)' }
+
+# развёрнутое окно: снег не должен весь оседать на его кромке у самого верха — снежинки летят вниз
+[U]::SetForegroundWindow($target) | Out-Null
+[U]::ShowWindow($target, 3) | Out-Null
+Start-Sleep -Seconds 12
+Shot '6b_maximized'
+$tid = ('{0:x}' -f $target.ToInt64())
+$L = LastLog
+$low = if ($L) { [int]$L.low } else { -1 }
+$noLand = $false
+if ($L) { foreach ($e in $L.ledges) { if ([string]$e[0] -eq $tid) { $noLand = ([int]$e[7] -eq 1) } } }
+$maxOk = $low -gt 25 -and $noLand
+Say ("развёрнутое окно: снежинок в нижней половине экрана {0}, окно не копит снег: {1} — {2}" -f $low, $noLand, $(if ($maxOk) { 'снег летит вниз' } else { 'ПРОБЛЕМА' }))
+[U]::ShowWindow($target, 9) | Out-Null
+Start-Sleep -Seconds 2
 
 # полный экран — снег прячется
 $fs = Start-Process powershell -ArgumentList '-NoProfile', '-Command', @'
@@ -166,14 +198,30 @@ Start-Sleep -Seconds 2
 $hidden = -not (SnowVisible)
 Shot '7_fullscreen'
 Say ("полный экран — снег спрятан: {0}" -f $hidden)
+$cpuFs = CpuWindow 8
+Say ("нагрузка в полном экране: {0}% одного ядра" -f $cpuFs.cpu_pct_one_core)
 Stop-Process -Id $fs.Id -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 $back = SnowVisible
 Say ("после полного экрана снег вернулся: {0}" -f $back)
 Shot '8_back'
 
+# повторный запуск: второй снег не появляется, первый жив
+Start-Process $Exe
+Start-Sleep -Seconds 4
+$n = @(Get-Process -Name $PName -ErrorAction SilentlyContinue).Count
+$single = $n -eq 1 -and (SnowVisible)
+Say ("повторный запуск: процессов {0}, снег на месте — {1}" -f $n, $(if ($single) { 'ок' } else { 'ПРОБЛЕМА' }))
+Shot '9_second_launch'
+$prefs = Join-Path $env:APPDATA 'com.swwezo.snow\settings.json'
+$prefsOk = Test-Path $prefs
+Say ("настройки сохранены: {0} {1}" -f $prefsOk, $(if ($prefsOk) { Get-Content $prefs -Raw } else { '' }))
+$errs = @(Get-Content (Join-Path $Out 'snow_log.txt') -ErrorAction SilentlyContinue | Where-Object { $_ -match '"error"' })
+Say ("ошибок в странице: {0}" -f $errs.Count)
+$errs | Select-Object -First 3 | ForEach-Object { Say $_ }
+
 $alive = @(Get-Process -Name $PName -ErrorAction SilentlyContinue).Count -gt 0
 Say "процесс жив: $alive"
 Get-Process -Name $PName -ErrorAction SilentlyContinue | Stop-Process -Force
 $log | Set-Content (Join-Path $Out 'report.txt') -Encoding utf8
-if (-not $ok -or -not $clickOk -or -not $alive -or -not $shakeOk -or -not $regrowOk -or -not $hidden -or -not $back) { Write-Host 'ПРОВАЛ'; exit 1 }
+if (-not $ok -or -not $clickOk -or -not $alive -or -not $shakeOk -or -not $regrowOk -or -not $hidden -or -not $back -or -not $maxOk -or -not $single -or -not $prefsOk -or -not $cpuOk -or $errs.Count -gt 0) { Write-Host 'ПРОВАЛ'; exit 1 }

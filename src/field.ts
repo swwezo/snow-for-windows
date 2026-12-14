@@ -8,7 +8,8 @@
  */
 
 export type Rect = { x: number; y: number; w: number; h: number };
-export type Host = { id: string; rect: Rect; z: number; radius?: number; bar?: boolean };
+/** noLand — окно закрывает то, что под ним, но снег на нём не копится (развёрнутое: кромка у самого верха экрана) */
+export type Host = { id: string; rect: Rect; z: number; radius?: number; bar?: boolean; noLand?: boolean };
 
 export type SnowOptions = {
   width: number;
@@ -47,6 +48,7 @@ type Ledge = {
   spillL: number; spillR: number;
   seen: number;
   glint: Float32Array;   // искры на поверхности
+  top?: Float32Array; base?: Float32Array;  // буферы отрисовки (без выделения памяти каждый кадр)
 };
 
 function mulberry(seed: number) {
@@ -96,6 +98,8 @@ export class SnowField {
   overlay = false;
   /** оверлей: ближние снежинки летят и поверх окон (false — только над столом, сугробы на кромках остаются) */
   overWindows = true;
+  /** сугроб на панели задач ниже, чем на окнах: он лежит над низом развёрнутых окон (строка ввода, статус) */
+  barDepth = 0.6;
   onEvent?: SnowOptions['onEvent'];
 
   constructor(hosts: () => Host[], o: SnowOptions) {
@@ -111,7 +115,8 @@ export class SnowField {
       Object.assign(c.style, { position: 'absolute', left: '0', top: '0', width: `${this.W}px`, height: `${this.H}px`, pointerEvents: 'none' });
       return c;
     };
-    this.back = mk(); this.front = mk();
+    // оверлей: всё поверх настоящих окон — хватает одного холста (вдвое меньше памяти и работы композитора)
+    this.back = mk(); this.front = this.overlay ? this.back : mk();
     this.bctx = this.back.getContext('2d')!;
     this.fctx = this.front.getContext('2d')!;
     // спрайты: 0..3 — снежинки по размеру, 4 — пыль
@@ -240,16 +245,38 @@ export class SnowField {
     for (; n > want; n--) { const i = this.parts.findIndex((p) => p.kind === 0); this.parts.splice(i, 1); }
   }
 
+  /** предел сугроба для полки */
+  private depthOf(L: Ledge) { return L.host.bar ? this.maxDepth * this.barDepth : this.maxDepth; }
+
+  /** «Очистить»: порыв ветра сдувает все сугробы в сторону (снег не исчезает мгновенно, а улетает) */
+  gust(dir = 1) {
+    this.src = '*';
+    for (const L of this.ledges.values()) {
+      const r = L.host.rect;
+      const K = 6;
+      for (let i0 = 0; i0 < L.n; i0 += K) {
+        let m = 0, top = 0;
+        for (let i = i0; i < Math.min(L.n, i0 + K); i++) { m += L.h[i] * CW; top = Math.max(top, L.h[i]); L.h[i] = 0; }
+        // видимых комков — не больше ~40 площади на кусок: огромный сугроб не должен давать тысячи частиц
+        if (m > 0.5) this.puff(r.x + (i0 + K / 2) * CW, r.y - top * 0.6, dir * (260 + this.rnd() * 380), -70 - this.rnd() * 140, Math.min(m, 40), 0.25);
+      }
+      L.spillL = L.spillR = 0;
+    }
+    this.src = undefined;
+  }
+
   /** выровнять сугробы: высота ~ depth с бугорками (для превью и ролика) */
   fillTo(depth: number) {
     for (const h of this.hostsFn()) {
       const L = this.ledge(h);
+      if (h.noLand) { L.h.fill(0); continue; }
+      const d0 = Math.min(depth, this.depthOf(L));
       for (let i = 0; i < L.n; i++) {
         const x = i * CW;
-        L.h[i] = Math.max(0, depth * (0.7 + 0.1 * Math.sin(x / 47 + h.z) + 0.05 * Math.sin(x / 17.3 + 1.7 * h.z)) + (this.rnd() - 0.5) * 0.6);
+        L.h[i] = Math.max(0, d0 * (0.7 + 0.1 * Math.sin(x / 47 + h.z) + 0.05 * Math.sin(x / 17.3 + 1.7 * h.z)) + (this.rnd() - 0.5) * 0.6);
       }
-      if (depth > 0) for (let b = 0; b < (L.n * CW) / 70; b++) {
-        const c = this.rnd() * L.n, w = (26 + this.rnd() * 30) / CW, a = depth * (0.1 + this.rnd() * 0.2);
+      if (d0 > 0) for (let b = 0; b < (L.n * CW) / 70; b++) {
+        const c = this.rnd() * L.n, w = (26 + this.rnd() * 30) / CW, a = d0 * (0.1 + this.rnd() * 0.2);
         for (let i = Math.max(0, Math.floor(c - w * 2)); i < Math.min(L.n, c + w * 2); i++) L.h[i] += a * Math.exp(-((i - c) * (i - c)) / (w * w));
       }
       // края — скатом
@@ -338,7 +365,7 @@ export class SnowField {
         const L = ledges[li];
         const r = L.host.rect;
         if (p.x < r.x || p.x >= r.x + L.n * CW) continue;
-        if (p.from === L.host.id) continue;
+        if (p.from === L.host.id || p.from === '*' || L.host.noLand) continue;
         const i = Math.min(L.n - 1, Math.max(0, Math.floor((p.x - r.x) / CW)));
         const base = r.y + this.baseDrop(L, i);
         const top = base - L.h[i];
@@ -384,7 +411,8 @@ export class SnowField {
   private deposit(L: Ledge, i: number, m: number) {
     // размазать по 3 столбцам; у предела — меньше прилипает
     // выше 1,25 предела — не прилипает совсем (иначе за рабочий день сугроб растёт без конца)
-    const room = (k: number) => (L.h[k] >= this.maxDepth * 1.25 ? 0 : Math.max(0.08, 1 - L.h[k] / this.maxDepth));
+    const md = this.depthOf(L);
+    const room = (k: number) => (L.h[k] >= md * 1.25 ? 0 : Math.max(0.08, 1 - L.h[k] / md));
     const w = [0.25, 0.5, 0.25];
     for (let d = -1; d <= 1; d++) {
       const k = i + d;
@@ -492,7 +520,7 @@ export class SnowField {
       const j = i + dir * Math.ceil(R / CW + 1);
       if (j >= 0 && j < L.n) {
         // вал не выше потолка: лишнее переваливается вперёд и садится дальше
-        const cap = this.maxDepth * 1.15;
+        const cap = this.depthOf(L) * 1.15;
         for (let q = 0; q < 8; q++) {
           const jj = j + dir * q, add = (m * plow) / CW / 8;
           if (jj < 0) { L.spillL += add * CW; continue; }
@@ -582,7 +610,8 @@ export class SnowField {
     for (let i = 0; i < n; i++) if (L.h[i] > 0.35) { any = true; break; }
     if (!any) return;
     // поверхность: сгладить (снег мягкий) — бегущее среднее по 5 столбцам
-    const top = new Float32Array(n), base = new Float32Array(n);
+    if (!L.top || L.top.length !== n) { L.top = new Float32Array(n); L.base = new Float32Array(n); }
+    const top = L.top, base = L.base!;
     for (let i = 0; i < n; i++) {
       let s = 0, k = 0;
       for (let d = -6; d <= 6; d++) { const j = i + d; if (j >= 0 && j < n) { const w = Math.exp(-(d * d) / 14); s += L.h[j] * w; k += w; } }
@@ -654,16 +683,18 @@ export class SnowField {
 
   /** сколько снега лежит (для HUD/отладки) */
   stats() {
-    let m = 0;
+    let m = 0, low = 0;
     for (const L of this.ledges.values()) for (let i = 0; i < L.n; i++) m += L.h[i] * CW;
-    return { parts: this.parts.length, mass: Math.round(m) };
+    // снежинки в нижней половине экрана: долетают ли они вниз (развёрнутое окно не должно ловить весь снег у верха)
+    for (const p of this.parts) if (p.kind === 0 && p.y > this.H / 2) low++;
+    return { parts: this.parts.length, mass: Math.round(m), low };
   }
   /** для автотеста: окна и высота снега на каждом */
   ledgeStats() {
     return [...this.ledges.values()].map((L) => {
       let mx = 0; for (let i = 0; i < L.n; i++) mx = Math.max(mx, L.h[i]);
       const r = L.host.rect;
-      return [L.host.id, Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h), L.host.z, Math.round(mx * 10) / 10];
+      return [L.host.id, Math.round(r.x), Math.round(r.y), Math.round(r.w), Math.round(r.h), L.host.z, Math.round(mx * 10) / 10, L.host.noLand ? 1 : 0];
     });
   }
 }

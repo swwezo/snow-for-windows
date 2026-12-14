@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Snow overlay: listen to settings events",
-  "windows": ["snow"],
+  "windows": ["snow-*"],
   "permissions": ["core:default"]
 }
