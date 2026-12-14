@@ -30,6 +30,7 @@ const G = 1900;          // ускорение свободного падени
 type P = {
   x: number; y: number; vx: number; vy: number;
   r: number; a: number;
+  d?: number;             // глубина снежинки 0..1 (оверлей): решает, на какое из окон друг под другом она сядет
   kind: 0 | 1 | 2 | 3;     // 0 — снежинка, 1 — комок/пыль (летит по баллистике), 2 — дальняя снежинка
   mass: number;          // сколько площади отдаст сугробу при приземлении
   ph: number;            // фаза покачивания
@@ -123,7 +124,7 @@ export class SnowField {
   // ── снежинки ─────────────────────────────────────────────────────────
   private spawnFlake(y = -8) {
     const r = 0.9 + Math.pow(this.rnd(), 2.2) * 2.4;
-    this.parts.push({ x: this.rnd() * (this.W + 200) - 100, y, vx: 0, vy: 38 + r * 22 + this.rnd() * 18, r, a: 0.55 + this.rnd() * 0.45, kind: 0, mass: r * r * 0.9, ph: this.rnd() * 6.28, life: 0 });
+    this.parts.push({ x: this.rnd() * (this.W + 200) - 100, y, vx: 0, vy: 38 + r * 22 + this.rnd() * 18, r, a: 0.55 + this.rnd() * 0.45, kind: 0, mass: r * r * 0.9, ph: this.rnd() * 6.28, life: 0, d: this.rnd() });
   }
   private spawnFar(y = -4) {
     const r = 0.55 + this.rnd() * 0.7;
@@ -178,6 +179,17 @@ export class SnowField {
       if (x >= r.x && x <= r.x + r.w && y >= r.y - 2 && y <= r.y + r.h) return false;
     }
     return true;
+  }
+
+  /** сколько окон ближе к нам (выше по z, не панель задач) стоят ниже точки в этом столбце */
+  private frontBelow(hosts: Host[], L: Ledge, x: number, y: number) {
+    let c = 0;
+    for (const o of hosts) {
+      if (o.bar || o.z <= L.host.z) continue;
+      const r = o.rect;
+      if (x >= r.x && x <= r.x + r.w && r.y > y + 2) c++;
+    }
+    return c;
   }
 
   /** ширина окна изменилась — то, что за краем, осыпается */
@@ -333,6 +345,11 @@ export class SnowField {
         if (py <= top + 0.5 && p.y >= top - 0.5 + (p.kind === 1 ? 0 : 0)) {
           if (!this.open(hosts, L, p.x, base)) continue;
           if (p.vy < 0) continue;
+          // оверлей: ниже в этом столбце есть окна ближе к нам — снежинка «перед» дальним окном летит дальше
+          if (this.overlay && p.kind === 0 && !L.host.bar) {
+            const c = this.frontBelow(hosts, L, p.x, base);
+            if (c > 0 && (p.d ?? 0) >= 1 / (c + 1)) continue;
+          }
           this.deposit(L, i, p.mass * this.accum * (p.kind === 1 ? 0.9 : 1));
           landed = true;
         } else if (p.kind !== 0 && py > top && p.y > top && p.y < base + 1 && Math.abs(px - p.x) > 0) {

@@ -144,6 +144,11 @@ if ($rec) { $rec.WaitForExit(20000) | Out-Null }
 
 # нагрузка в покое (снег идёт, окна стоят)
 $cpu = CpuWindow 15
+# окно-мишень стоит перед консолями и ниже их кромки — снег должен копиться и на нём
+[U]::GetWindowRect($target, [ref]$r) | Out-Null
+$snowRegrow = SnowPx
+$regrowOk = $snowRegrow -gt 50
+Say ("после броска снег на мишени снова копится: {0} ({1})" -f $regrowOk, $snowRegrow)
 Say ("нагрузка 15 с: {0}% всех ядер ({1}% одного ядра), память {2} МБ" -f $cpu.cpu_pct_all_cores, $cpu.cpu_pct_one_core, $cpu.mem_mb)
 
 # полный экран — снег прячется
@@ -170,4 +175,4 @@ $alive = @(Get-Process -Name $PName -ErrorAction SilentlyContinue).Count -gt 0
 Say "процесс жив: $alive"
 Get-Process -Name $PName -ErrorAction SilentlyContinue | Stop-Process -Force
 $log | Set-Content (Join-Path $Out 'report.txt') -Encoding utf8
-if (-not $ok -or -not $clickOk -or -not $alive -or -not $shakeOk -or -not $hidden -or -not $back) { Write-Host 'ПРОВАЛ'; exit 1 }
+if (-not $ok -or -not $clickOk -or -not $alive -or -not $shakeOk -or -not $regrowOk -or -not $hidden -or -not $back) { Write-Host 'ПРОВАЛ'; exit 1 }
