@@ -16,9 +16,16 @@ Prefer no installer? Grab `SnowForWindows.exe` from the [latest release](../../r
 
 Uninstall: Settings → Apps → Snow for Windows.
 
+## Is it safe?
+
+- **No accounts, no analytics, no tracking.** The app sends nothing anywhere. The only link inside it (tray → *More from swwezo*) opens Instagram in your browser when you click it. (On older Windows 10 without Microsoft Edge WebView2, the installer downloads it from Microsoft once.)
+- **No admin rights.** It installs just for your user and writes only its own settings file (`%APPDATA%\com.swwezo.snow`). *Start with Windows* is off until you turn it on.
+- **Open code, built by GitHub.** Every download on the Releases page is built from the code in this repo by GitHub Actions — you can read exactly what it does.
+- **Out of your way.** Clicks go straight through the snow, and it hides itself in fullscreen games and videos.
+
 ## Made by swwezo
 
-Seen it in our video? Follow for part 2 and more desktop toys — **@swwezo** on Instagram, YouTube and TikTok.
+Seen it in the video? Follow for part 2 and more desktop toys — **@swwezo** on Instagram, YouTube and TikTok.
 
 ---
 © 2026 swwezo. All rights reserved.

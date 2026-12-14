@@ -383,7 +383,8 @@ export class SnowField {
 
   private deposit(L: Ledge, i: number, m: number) {
     // размазать по 3 столбцам; у предела — меньше прилипает
-    const room = (k: number) => Math.max(0.08, 1 - L.h[k] / this.maxDepth);
+    // выше 1,25 предела — не прилипает совсем (иначе за рабочий день сугроб растёт без конца)
+    const room = (k: number) => (L.h[k] >= this.maxDepth * 1.25 ? 0 : Math.max(0.08, 1 - L.h[k] / this.maxDepth));
     const w = [0.25, 0.5, 0.25];
     for (let d = -1; d <= 1; d++) {
       const k = i + d;

@@ -64,8 +64,9 @@ function CpuWindow($sec) {
   $t = Get-Date; Start-Sleep -Seconds $sec
   $ps = & $procs; $b = (($ps | ForEach-Object { $_.TotalProcessorTime.TotalSeconds }) | Measure-Object -Sum).Sum
   $mem = (($ps | Measure-Object -Property WorkingSet64 -Sum).Sum) / 1MB
+  $priv = (($ps | Measure-Object -Property PrivateMemorySize64 -Sum).Sum) / 1MB
   $dt = ((Get-Date) - $t).TotalSeconds
-  [pscustomobject]@{ cpu_pct_all_cores = [math]::Round(100 * ($b - $a) / $dt / $cores, 1); cpu_pct_one_core = [math]::Round(100 * ($b - $a) / $dt, 1); mem_mb = [math]::Round($mem, 1) }
+  [pscustomobject]@{ cpu_pct_all_cores = [math]::Round(100 * ($b - $a) / $dt / $cores, 1); cpu_pct_one_core = [math]::Round(100 * ($b - $a) / $dt, 1); mem_mb = [math]::Round($mem, 1); priv_mb = [math]::Round($priv, 1); n = $ps.Count }
 }
 
 Say "Экран: $($scr.Width)x$($scr.Height), ядер: $cores, видеокарты нет (программная отрисовка)"
@@ -149,7 +150,7 @@ $cpu = CpuWindow 15
 $snowRegrow = SnowPx
 $regrowOk = $snowRegrow -gt 50
 Say ("после броска снег на мишени снова копится: {0} ({1})" -f $regrowOk, $snowRegrow)
-Say ("нагрузка 15 с: {0}% всех ядер ({1}% одного ядра), память {2} МБ" -f $cpu.cpu_pct_all_cores, $cpu.cpu_pct_one_core, $cpu.mem_mb)
+Say ("нагрузка 15 с: {0}% всех ядер ({1}% одного ядра), память {2} МБ (своей {3} МБ, процессов {4})" -f $cpu.cpu_pct_all_cores, $cpu.cpu_pct_one_core, $cpu.mem_mb, $cpu.priv_mb, $cpu.n)
 
 # полный экран — снег прячется
 $fs = Start-Process powershell -ArgumentList '-NoProfile', '-Command', @'

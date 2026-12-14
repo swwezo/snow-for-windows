@@ -1,7 +1,7 @@
 name: build
 
 # Каждый пуш: сборка установщика + автотест на настоящей Windows (скриншоты, видео, нагрузка).
-# Итоги (лог сборки, отчёт, скриншоты) кладутся в ветку `ci-results` — их можно читать без входа.
+# Итоги (лог сборки, отчёт, скриншоты, сами exe для ручной проверки) кладутся в ветку `ci-results` — их можно читать без входа.
 # Тег v* — публичный релиз с установщиком (ссылка .../releases/latest/download/SnowForWindows-Setup.exe).
 
 on:
@@ -97,6 +97,7 @@ jobs:
           mkdir -p latest
           cp -r ../art/build-log/* latest/ 2>/dev/null || true
           cp -r ../art/e2e/* latest/ 2>/dev/null || true
+          mkdir -p latest/bin && cp -r ../art/snow-windows/* latest/bin/ 2>/dev/null || true
           printf 'commit: %s\nbuild: %s\ne2e: %s\nrun: %s/%s/actions/runs/%s\n' "$GITHUB_SHA" "${{ needs.build.result }}" "${{ needs.e2e.result }}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > latest/STATUS.txt
           git add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "CI $GITHUB_SHA"
