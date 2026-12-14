@@ -1,0 +1,4 @@
+commit: 1c8c2323a69c7a38c0ceecf7e6883647861d25b6
+build: success
+e2e: success
+run: https://github.com/swwezo/snow-for-windows/actions/runs/49415628723
